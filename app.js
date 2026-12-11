@@ -8,7 +8,7 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
 const uid = () => crypto.randomUUID();
 const departments = ["financeiro", "rh", "estoque", "fiscal", "balancete"];
 const tabNames = ["Painel Geral", "Meu Painel", "Execução", "Rotinas avulsas", "Metas", "Histórico", "Controle de erros", "Sugestões de melhoria", "Cadastros"];
-const APP_VERSION = "2026.11.19.1";
+const APP_VERSION = "2026.12.11.1";
 const errorStatuses = ["Aberto", "Em análise", "Em correção", "Aguardando validação", "Corrigido"];
 const executionStatuses = ["Não iniciado", "Em andamento", "Pausado", "Finalizado"];
 const legacyCutoff = "2026-09";
@@ -419,10 +419,11 @@ async function loadData() {
   }
 }
 function monthOptions() {
-  const list = [];
-  const latestCopiedYear = state.owners.reduce((latest, item) => Math.max(latest, Number(item.competence?.slice(0, 4) || 0)), 0);
-  for (let year = 2026; year <= Math.max(2028, new Date().getFullYear() + 2, latestCopiedYear); year++) for (let month = 1; month <= 12; month++) list.push(`${year}-${String(month).padStart(2, "0")}`);
-  return list.map((month) => `<option value="${month}" ${month === state.month ? "selected" : ""}>${esc(monthName(month))}</option>`).join("");
+  const months = new Set([legacyCutoff]);
+  for (const rows of [state.targets, state.owners, state.states, state.history, state.receipts, state.receiptDeliveries]) {
+    for (const row of rows || []) if (/^\d{4}-(0[1-9]|1[0-2])$/.test(row.competence || "")) months.add(row.competence);
+  }
+  return [...months].sort().map((month) => `<option value="${month}" ${month === state.month ? "selected" : ""}>${esc(monthName(month))}</option>`).join("");
 }
 function memberName(id, legacy) { return state.members.find((item) => item.id === id)?.name || legacy || "A definir"; }
 function companyName(id) { return state.companies.find((item) => item.id === id)?.name || "Empresa não encontrada"; }
@@ -807,7 +808,7 @@ function renderExecution() {
     <select id="owner-filter" class="select"><option value="">Todos os responsáveis</option>${members.map((item) => `<option value="${esc(item.id)}" ${state.ownerFilter === item.id ? "selected" : ""}>${esc(item.name)}</option>`).join("")}</select>
     <details id="group-filter" class="multi-filter"><summary class="select" aria-label="Filtrar por grupo sintético">${esc(groupLabel)}</summary><div class="multi-filter-menu" role="group" aria-label="Grupos sintéticos">${groups.map((item) => `<label><input type="checkbox" data-group-filter="${esc(item)}" ${state.groupFilters.includes(item) ? "checked" : ""}>${esc(item)}</label>`).join("")}<button type="button" class="btn compact" data-action="clear-group-filter" ${state.groupFilters.length ? "" : "disabled"}>Mostrar todos os grupos</button></div></details>
     <details id="status-filter" class="multi-filter"><summary class="select" aria-label="Filtrar por status">${esc(statusLabel)}</summary><div class="multi-filter-menu" role="group" aria-label="Status das atividades">${executionStatuses.map((item) => `<label><input type="checkbox" data-status-filter="${esc(item)}" ${state.statusFilters.includes(item) ? "checked" : ""}>${esc(item)}</label>`).join("")}<button type="button" class="btn compact" data-action="clear-status-filter" ${state.statusFilters.length ? "" : "disabled"}>Mostrar todos os status</button></div></details></div>
-    ${state.member?.is_admin && state.month >= "2026-09" ? `<div class="execution-copy-toolbar"><div><strong>Cópia mensal da lista</strong><small>Leva cadastros e responsáveis de ${esc(monthName(state.month))} para ${esc(monthName(copyTarget))}, sem copiar status, horas ou registros. Novas cópias acrescentam tarefas ausentes sem alterar as já existentes no destino.</small></div><button class="btn primary" data-action="copy-month-tasks" ${!monthTasks.length || !state.online || state.queue.length ? "disabled" : ""}>Copiar rotinas para ${esc(monthName(copyTarget))}</button></div>` : ""}
+    ${state.member?.is_admin && state.month >= "2026-09" ? `<div class="execution-copy-toolbar"><div><strong>Cópia mensal da lista</strong><small>Leva rotinas, responsáveis, ordem e metas de ${esc(monthName(state.month))} para ${esc(monthName(copyTarget))}. Marcações N/A de Financeiro, RH, Estoque e Fiscal também seguem para o novo mês. Execuções e entregas recebidas não são copiadas; registros existentes no destino são preservados.</small></div><button class="btn primary" data-action="copy-month-tasks" ${!monthTasks.length || !state.online || state.queue.length ? "disabled" : ""}>Copiar rotinas para ${esc(monthName(copyTarget))}</button></div>` : ""}
     ${state.month >= "2026-11" && !monthTasks.length ? `<div class="notice warn">A lista de ${esc(monthName(state.month))} ainda não foi copiada. Selecione ${esc(monthName(adjacentCompetence(state.month, -1)))} e use o botão de cópia na tela de Execução.</div>` : ""}
     ${state.member?.is_admin && !state.taskLabelsReady ? `<div class="notice warn">A edição do nome das rotinas ainda não está disponível: ${esc(state.taskLabelsError || "aguarde a sincronização")}</div>` : ""}
     ${state.executionOwnerWarning ? '<div class="notice warn owner-play-warning" role="alert">Esta tarefa não pode ser iniciada sem um responsável definido. Selecione um responsável na coluna correspondente antes de usar PLAY.</div>' : ""}
@@ -874,7 +875,8 @@ function renderGoals() {
 const goalHeaders = ["Ordem", "Empresa", "Prioridade", "Dia útil", "Previsão", "Data de entrega", "Financeiro", "RH", "Estoque", "Fiscal", "Balancete"];
 function orderedGoals() {
   return state.companies.filter((item) => isHistorical()
-    ? state.targets.some((goal) => goal.company_id === item.id && goal.competence === state.month) : item.active)
+    ? state.targets.some((goal) => goal.company_id === item.id && goal.competence === state.month)
+    : item.active && (state.month < "2026-12" || state.targets.some((goal) => goal.company_id === item.id && goal.competence === state.month)))
     .map((company) => ({ ...company, goal: targetFor(company) }))
     .sort((a, b) => a.goal.category === b.goal.category ? a.goal.sort_order - b.goal.sort_order : a.goal.category === "HOLDING" ? -1 : 1);
 }
@@ -1658,12 +1660,12 @@ document.addEventListener("click", async (event) => {
     if (!sourceTasks.length) return toast("Não há rotinas no mês selecionado para copiar.");
     const unfinished = sourceTasks.filter((task) => statusOf(task) !== "Finalizado").length;
     const warning = unfinished ? `\n\nAtenção: ${unfinished} rotina(s) ainda não estão finalizadas no mês de origem. Você poderá repetir a cópia para acrescentar novos cadastros.` : "";
-    if (!confirm(`Copiar a lista de ${monthName(source)} para ${monthName(target)}?\n\nSerão copiados somente cadastros e responsáveis. Os registros de execução não serão copiados, e tarefas já existentes ou iniciadas no destino permanecerão intactas.${warning}`)) return;
+    if (!confirm(`Copiar as rotinas e metas de ${monthName(source)} para ${monthName(target)}?\n\nA cópia levará responsáveis, prioridade, ordem, dia útil e marcações N/A dos setores externos. A previsão será calculada para o novo mês. Apontamentos de tempo e entregas recebidas não serão copiados. Dados já existentes no destino permanecerão intactos.${warning}`)) return;
     button.disabled = true;
     const { data, error } = await client.rpc("fc_copy_month_tasks", { p_source_competence: source });
     if (error) { button.disabled = false; return toast(`Cópia não realizada: ${error.message}`); }
     await loadData();
-    toast(`${data?.added ?? 0} rotina(s) acrescentada(s) em ${monthName(target)}. Selecione o mês de destino para conferir.`);
+    toast(`${data?.added ?? 0} rotina(s), ${data?.targets_added ?? 0} meta(s) e ${data?.na_added ?? 0} marcação(ões) N/A acrescentadas em ${monthName(target)}.`);
     return;
   }
   if (action === "general-activity") { actGeneralRoutine(id, button.dataset.kind); return; }

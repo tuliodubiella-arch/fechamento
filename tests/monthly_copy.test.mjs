@@ -8,6 +8,7 @@ const sql = readFileSync(new URL("../supabase/migrations/20261020_monthly_task_c
 const policy = readFileSync(new URL("../supabase/migrations/20261020_monthly_copy_policy_scope.sql", import.meta.url), "utf8");
 const concurrency = readFileSync(new URL("../supabase/migrations/20261020_monthly_copy_concurrency.sql", import.meta.url), "utf8");
 const september = readFileSync(new URL("../supabase/migrations/20261020_copy_from_september.sql", import.meta.url), "utf8");
+const goalsAndNa = readFileSync(new URL("../supabase/migrations/20261211_copy_month_goals_and_na.sql", import.meta.url), "utf8");
 
 test("novembro em diante não herda lista virtual; cópia, cadastro novo e tarefa iniciada aparecem", () => {
   const state = { month: "2026-11", owners: [], states: [] };
@@ -34,10 +35,22 @@ test("competência seguinte cruza dezembro e mantém ano correto", () => {
 });
 
 test("mês copiado para ano posterior continua selecionável", () => {
-  const state = { owners: [{ competence: "2029-01" }], month: "2029-01" };
-  const context = vm.createContext({ state, monthName: (month) => month, esc: String });
+  const state = { owners: [{ competence: "2029-01" }], targets: [{ competence: "2026-11" }], month: "2029-01" };
+  const context = vm.createContext({ state, legacyCutoff: "2026-09", monthName: (month) => month, esc: String });
   vm.runInContext(app.slice(app.indexOf("function monthOptions()"), app.indexOf("function memberName(")), context);
-  assert.match(vm.runInContext("monthOptions()", context), /value="2029-01" selected/);
+  const options = vm.runInContext("monthOptions()", context);
+  assert.match(options, /value="2029-01" selected/);
+  assert.match(options, /value="2026-11"/);
+  assert.doesNotMatch(options, /value="2026-12"/);
+});
+
+test("a nova cópia inclui metas e somente N/A externos sem substituir registros do destino", () => {
+  assert.match(goalsAndNa, /coalesce\(source_goal\.sort_order, 9999\), source_goal\.business_day/i);
+  assert.match(goalsAndNa, /case when source\.task_id is not null then source\.responsible_id/i);
+  assert.match(goalsAndNa, /source\.department in \('financeiro', 'rh', 'estoque', 'fiscal'\)/i);
+  assert.match(goalsAndNa, /source\.status = 'N\/A'/i);
+  assert.match(goalsAndNa, /on conflict \(company_id, competence, department\) do nothing/i);
+  assert.doesNotMatch(goalsAndNa, /insert into public\.fc_activity_(events|states)/i);
 });
 
 test("cópia é administrativa, não transfere execução e não atualiza linhas existentes", () => {
